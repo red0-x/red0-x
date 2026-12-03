@@ -3,26 +3,35 @@
 
 Tokens come from red0xx-web app/globals.css (v2-site). Fonts are subset and
 embedded as base64 because GitHub serves SVGs through <img>, which can't load
-external fonts. Needs: fonttools. Run: python3 scripts/build_assets.py
+external fonts.
+
+Requirements: Python 3.9+, fonttools. The avatar and font files are vendored
+under assets/, and icons come from a pinned simple-icons version, so the only
+network dependency is the icon CDN. Contribution and language data need an
+authenticated `gh` CLI, or pass --offline to use the snapshots in assets/data/.
+
+Run: python3 scripts/build_assets.py [--offline]
 """
-import base64, io, pathlib, urllib.request
+import argparse, base64, io, json, pathlib, re, shutil, subprocess, sys, urllib.error, urllib.request
 from fontTools.ttLib import TTFont
 from fontTools.subset import Subsetter, Options
 from fontTools.varLib.instancer import instantiateVariableFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "assets"
-CACHE = pathlib.Path.home() / ".cache" / "red0x-profile"
-AVATAR = pathlib.Path.home() / "Documents/GitHub/red0xx-web/public/stickers/avatar.png"
+DATA = OUT / "data"
+AVATAR = OUT / "avatar.png"
+FONT_DIR = OUT / "fonts"
 
 RED900, RED700, RED600, RED500, RED300 = "#6E0B0F", "#B3141C", "#C4161F", "#E01E2C", "#F26B74"
 LOGO_RED, PAPER, INK, SHADOW, MANGO = "#E64949", "#FAF7F2", "#111111", "#190306", "#FFB000"
 INK_DIM = "#3A3A3A"
 
 FONTS = {
-    "mona": "https://github.com/google/fonts/raw/main/ofl/monasans/MonaSans%5Bwdth,wght%5D.ttf",
-    "hand": "https://github.com/google/fonts/raw/main/ofl/caveat/Caveat%5Bwght%5D.ttf",
+    "mona": FONT_DIR / "MonaSans.ttf",
+    "hand": FONT_DIR / "Caveat.ttf",
 }
+SIMPLE_ICONS_VERSION = "14.0.0"  # pinned so icon SVGs do not drift between builds
 # simpleicons slugs, recoloured red. Ableton isn't on simpleicons, drawn by hand below.
 STACK = [
     ["typescript", "javascript", "react", "nextdotjs", "tailwindcss", "nodedotjs", "bun", "electron", "html5", "css"],
@@ -31,15 +40,20 @@ STACK = [
 ABLETON = '<path d="M2 4h2v16H2zM6 4h2v16H6zM10 4h2v16h-2zM14 4h2v16h-2zM18 6h4v2h-4zM18 10h4v2h-4zM18 14h4v2h-4zM18 18h4v2h-4z"/>'
 ROLES = ["dev", "homelabber", "music producer", "chart watcher", "linguist"]
 SECTIONS = {"about": "about me", "stack": "stack", "stats": "stats", "commits": "commits", "projects": "projects"}
+# Hand-placed sticker angles, one per section rather than keyed off name length.
+ROTATIONS = (-1.5, 1.2, -2.0, 1.6, -1.0)
+
+
+class IconError(RuntimeError):
+    pass
 
 
 def font(name, text, axes=None):
     """Return (base64 woff, TTFont) subset to `text`."""
-    CACHE.mkdir(parents=True, exist_ok=True)
-    path = CACHE / f"{name}.ttf"
+    path = FONTS[name]
     if not path.exists():
-        urllib.request.urlretrieve(FONTS[name], path)
-    f = TTFont(path)
+        raise SystemExit(f"Missing vendored font {path}; restore it from assets/fonts/.")
+    f = TTFont(path, recalcTimestamp=False)  # keep output byte-identical across runs
     if axes:
         f = instantiateVariableFont(f, axes)
     opts = Options()
@@ -135,7 +149,7 @@ def banner():
 </svg>'''
 
 
-def label(key, text):
+def label(text, rot):
     size = 40
     b64, f = font("mona", text, {"wght": 900, "wdth": 112.5})
     tw = width(f, text, size)
@@ -147,16 +161,35 @@ def label(key, text):
     body = f'<g fill="{SHADOW}" transform="translate(3 3)">{t}</g><g fill="{RED600}">{t}</g>'
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W:.0f} {H:.0f}" width="{W:.0f}" height="{H:.0f}" role="img" aria-label="{text}">'
            f'<title>{text}</title><style>{face("M", b64)}</style>'
-           + sticker(x, y, w, h, -1.5 if len(key) % 2 else 1.2, body, r=14, cut=cut, shadow=sh) + "</svg>")
+           + sticker(x, y, w, h, rot, body, r=14, cut=cut, shadow=sh) + "</svg>")
     return svg
 
 
 def icon(slug):
     if slug == "ableton":
         return ABLETON
-    req = urllib.request.Request(f"https://cdn.simpleicons.org/{slug}", headers={"User-Agent": "curl/8"})
-    svg = urllib.request.urlopen(req).read().decode()
-    return svg[svg.index("<path"):svg.rindex("</svg>")]
+    url = (
+        f"https://cdn.jsdelivr.net/npm/simple-icons@{SIMPLE_ICONS_VERSION}"
+        f"/icons/{slug}.svg"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "curl/8"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            status = getattr(resp, "status", 200)
+            body = resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        raise IconError(f"{slug}: HTTP {exc.code} from {url}") from exc
+    except Exception as exc:
+        raise IconError(f"{slug}: could not fetch {url}: {exc}") from exc
+    if status != 200:
+        raise IconError(f"{slug}: HTTP {status} from {url}")
+    match = re.search(r"<svg[^>]*>(.*)</svg>", body, re.S)
+    if not match:
+        raise IconError(f"{slug}: response is not an SVG")
+    inner = re.sub(r"<title>.*?</title>", "", match.group(1), flags=re.S).strip()
+    if not inner:
+        raise IconError(f"{slug}: SVG has no drawable content")
+    return inner
 
 
 def stack():
@@ -178,15 +211,21 @@ def stack():
             f'<title>{names}</title>{"".join(out)}</svg>')
 
 
-def contributions():
-    """Contribution heatmap, same data the snake used. Actions is locked on this
-    account (billing), so this is generated locally instead of nightly."""
-    import json, subprocess
+def fetch_contributions():
+    """Contribution calendar for the last year, same data the snake used.
+
+    Actions is locked on this account (billing), so this is generated locally
+    instead of nightly. --offline reads the committed snapshot instead.
+    """
     q = ('query{user(login:"red0-x"){contributionsCollection{contributionCalendar'
          '{totalContributions weeks{contributionDays{date contributionCount weekday}}}}}}')
     out = subprocess.run(["gh", "api", "graphql", "-f", f"query={q}"],
                          capture_output=True, text=True, check=True).stdout
-    cal = json.loads(out)["data"]["user"]["contributionsCollection"]["contributionCalendar"]
+    return json.loads(out)["data"]["user"]["contributionsCollection"]["contributionCalendar"]
+
+
+def contributions(cal):
+    """Render a contribution heatmap from a calendar snapshot."""
     weeks, total = cal["weeks"], cal["totalContributions"]
     ramp = ["#F1ECE4", "#FBE7E8", "#F26B74", "#E01E2C", "#B3141C", "#6E0B0F"]
     cell, gap, pad, top = 12, 3, 20, 62
@@ -210,7 +249,7 @@ def contributions():
             seen.add(mon)
             out_el.append(f'<text x="{pad + ci * (cell + gap)}" y="{top - 8}" font-family="M" font-size="11" fill="{INK_DIM}">{mon}</text>')
     W, H = w + 12, h + 12
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="contribution graph, {total} contributions in the last year">'
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="contribution graph">'
             f'<title>contributions</title><style>{face("M", f_b64)}</style>'
             f'<rect x="6" y="6" width="{w}" height="{h}" rx="16" fill="{SHADOW}"/>'
             f'<rect width="{w}" height="{h}" rx="16" fill="#FFF"/>'
@@ -218,22 +257,37 @@ def contributions():
             f'{"".join(out_el)}</svg>')
 
 
-def top_langs(count=8):
+def fetch_language_totals():
+    """Sum bytes per language across owned, non-fork repos via one GraphQL query.
+
+    Paginates repositories 100 at a time, so it does not depend on the REST
+    --paginate behaviour that breaks past 100 repos. --offline reads the
+    committed snapshot instead.
+    """
+    q = ('query($cursor:String){user(login:"red0-x"){repositories(first:100, '
+         'ownerAffiliations:OWNER, isFork:false, privacy:PUBLIC, after:$cursor){'
+         'pageInfo{hasNextPage endCursor}'
+         'nodes{languages(first:20){edges{size node{name}}}}}}}')
+    totals, cursor = {}, None
+    while True:
+        args = ["gh", "api", "graphql", "-f", f"query={q}"]
+        if cursor:
+            args += ["-f", f"cursor={cursor}"]
+        out = subprocess.run(args, capture_output=True, text=True, check=True).stdout
+        repos = json.loads(out)["data"]["user"]["repositories"]
+        for repo in repos["nodes"]:
+            for edge in repo["languages"]["edges"]:
+                name = edge["node"]["name"]
+                totals[name] = totals.get(name, 0) + edge["size"]
+        if not repos["pageInfo"]["hasNextPage"]:
+            break
+        cursor = repos["pageInfo"]["endCursor"]
+    return totals
+
+
+def top_langs(totals, count=8):
     """Most-used-languages card, drawn here so the dots follow one cream
     brightness ramp instead of GitHub's per-language colours."""
-    import json, subprocess
-    repos = json.loads(subprocess.run(
-        ["gh", "api", "users/red0-x/repos?per_page=100&type=owner", "--paginate"],
-        capture_output=True, text=True, check=True).stdout)
-    totals = {}
-    for r in repos:
-        if r["fork"]:
-            continue
-        langs = json.loads(subprocess.run(
-            ["gh", "api", f"repos/red0-x/{r['name']}/languages"],
-            capture_output=True, text=True, check=True).stdout)
-        for k, v in langs.items():
-            totals[k] = totals.get(k, 0) + v
     top = sorted(totals.items(), key=lambda kv: -kv[1])[:count]
     grand = sum(totals.values())
 
@@ -260,13 +314,74 @@ def top_langs(count=8):
             f'<rect width="{W}" height="{H}" rx="22" fill="{RED600}"/>{"".join(out)}</svg>')
 
 
-if __name__ == "__main__":
+def load_snapshot(name):
+    path = DATA / name
+    if not path.exists():
+        raise SystemExit(f"Offline snapshot missing: {path}")
+    return json.loads(path.read_text())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Rebuild the profile SVG assets.")
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="use the committed snapshots in assets/data/ instead of calling gh",
+    )
+    args = parser.parse_args(argv)
+
+    if args.offline:
+        cal = load_snapshot("contributions.json")
+        totals = load_snapshot("languages.json")
+    else:
+        if shutil.which("gh") is None:
+            print(
+                "gh CLI not found. Install it and run `gh auth login`, or pass --offline.",
+                file=sys.stderr,
+            )
+            return 2
+        cal = fetch_contributions()
+        totals = fetch_language_totals()
+
+    generators = [
+        ("banner.svg", banner),
+        ("stack-icons.svg", stack),
+        ("commits-graph.svg", lambda: contributions(cal)),
+        ("top-langs.svg", lambda: top_langs(totals)),
+    ]
+    for i, (key, text) in enumerate(SECTIONS.items()):
+        rot = ROTATIONS[i % len(ROTATIONS)]
+        generators.append((f"{key}.svg", lambda text=text, rot=rot: label(text, rot)))
+
+    built, failures = {}, []
+    for name, build in generators:
+        try:
+            built[name] = build()
+        except Exception as exc:  # keep going so every failure is reported
+            failures.append((name, exc))
+            print(f"FAILED {name}: {exc}", file=sys.stderr)
+
+    if failures:
+        print(
+            f"{len(failures)} asset(s) failed; no files were written. "
+            "The committed set is unchanged.",
+            file=sys.stderr,
+        )
+        return 1
+
     OUT.mkdir(exist_ok=True)
-    (OUT / "banner.svg").write_text(banner())
-    (OUT / "stack-icons.svg").write_text(stack())
-    (OUT / "commits-graph.svg").write_text(contributions())
-    (OUT / "top-langs.svg").write_text(top_langs())
-    for k, v in SECTIONS.items():
-        (OUT / f"{k}.svg").write_text(label(k, v))
+    for name, svg in built.items():
+        (OUT / name).write_text(svg)
+
+    if not args.offline:
+        DATA.mkdir(parents=True, exist_ok=True)
+        (DATA / "contributions.json").write_text(json.dumps(cal, indent=2, sort_keys=True) + "\n")
+        (DATA / "languages.json").write_text(json.dumps(totals, indent=2, sort_keys=True) + "\n")
+
     for p in sorted(OUT.glob("*.svg")):
         print(f"{p.stat().st_size:>8}  {p.name}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
