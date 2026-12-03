@@ -52,7 +52,7 @@ I make many random projects that I will never touch again.
 <img src="assets/commits.svg" height="64" alt="commits">
 
 <p align="center">
-  <img src="assets/commits-graph.svg" width="100%" alt="contribution graph, 847 contributions in the last year">
+  <img src="assets/commits-graph.svg" width="100%" alt="contribution graph">
 </p>
 
 <img src="assets/projects.svg" height="64" alt="projects">
