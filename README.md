@@ -1,5 +1,5 @@
 <!-- red0-x profile. Style: red0xx v2 sticker system (red field, paper stickers, hard #190306 shadows).
-     Rebuild banner + section stickers: python3 scripts/build_assets.py -->
+     Rebuild banner + section stickers: python3 scripts/build_assets.py [--offline] -->
 
 <p align="center">
   <a href="https://redox.wtf/?r=gh"><img src="assets/banner.svg" width="100%" alt="red0-x"></a>
@@ -11,6 +11,22 @@
   <a href="https://github.com/red0-x?tab=followers"><img src="https://img.shields.io/github/followers/red0-x?style=for-the-badge&logo=github&logoColor=FAF7F2&color=C4161F&labelColor=6E0B0F" alt="followers"></a>
   <img src="https://hits.sh/github.com/red0-x.svg?style=for-the-badge&label=views&color=C4161F&labelColor=6E0B0F" alt="profile views">
 </p>
+
+## Rebuilding the assets
+
+`python3 scripts/build_assets.py` regenerates everything in `assets/`.
+
+Requirements:
+
+- Python 3.9+ and `pip install -r requirements.txt` (fonttools).
+- Network access to the pinned simple-icons CDN used for the stack icons.
+- An authenticated `gh` CLI for live contribution and language data, or pass
+  `--offline` to reuse the committed snapshots in `assets/data/`.
+- The avatar (`assets/avatar.png`) and fonts (`assets/fonts/`) are vendored.
+
+The script builds every SVG in memory first and writes nothing if any asset
+fails, so a broken run leaves the committed set untouched. An online run also
+refreshes the `assets/data/` snapshots.
 
 <img src="assets/about.svg" height="64" alt="about me">
 
@@ -36,7 +52,7 @@ I make many random projects that I will never touch again.
 <img src="assets/commits.svg" height="64" alt="commits">
 
 <p align="center">
-  <img src="assets/commits-graph.svg" width="100%" alt="contribution graph, 847 contributions in the last year">
+  <img src="assets/commits-graph.svg" width="100%" alt="contribution graph">
 </p>
 
 <img src="assets/projects.svg" height="64" alt="projects">
