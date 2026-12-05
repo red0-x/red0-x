@@ -12,22 +12,6 @@
   <img src="https://hits.sh/github.com/red0-x.svg?style=for-the-badge&label=views&color=C4161F&labelColor=6E0B0F" alt="profile views">
 </p>
 
-## Rebuilding the assets
-
-`python3 scripts/build_assets.py` regenerates everything in `assets/`.
-
-Requirements:
-
-- Python 3.9+ and `pip install -r requirements.txt` (fonttools).
-- Network access to the pinned simple-icons CDN used for the stack icons.
-- An authenticated `gh` CLI for live contribution and language data, or pass
-  `--offline` to reuse the committed snapshots in `assets/data/`.
-- The avatar (`assets/avatar.png`) and fonts (`assets/fonts/`) are vendored.
-
-The script builds every SVG in memory first and writes nothing if any asset
-fails, so a broken run leaves the committed set untouched. An online run also
-refreshes the `assets/data/` snapshots.
-
 <img src="assets/about.svg" height="64" alt="about me">
 
 Hey, i'm red0xx. 
